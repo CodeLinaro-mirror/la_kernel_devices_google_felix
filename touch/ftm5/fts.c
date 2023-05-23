@@ -3848,17 +3848,6 @@ static irqreturn_t fts_interrupt_handler(int irq, void *handle)
 	unsigned char *evt_data;
 	bool has_pointer_event = false;
 	int event_start_idx = -1;
-	u32 goog_pm_locks = 0;
-
-#if IS_ENABLED(CONFIG_GOOG_TOUCH_INTERFACE)
-	error = goog_pm_wake_lock(info->gti, GTI_PM_WAKELOCK_TYPE_IRQ, true);
-	if (error < 0) {
-		goog_pm_locks = goog_pm_wake_get_locks(info->gti);
-		dev_warn(info->dev, "%s: Touch device already suspended(locks=0x%X,err=%d).\n",
-			__func__, goog_pm_locks, error);
-		return IRQ_HANDLED;
-	}
-#endif
 
 	/* Read the first FIFO event and the number of events remaining */
 	error = fts_writeReadU8UX(info, regAdd, 0, 0, data, FIFO_EVENT_SIZE,
@@ -3951,9 +3940,6 @@ static irqreturn_t fts_interrupt_handler(int irq, void *handle)
 	}
 
 exit:
-#if IS_ENABLED(CONFIG_GOOG_TOUCH_INTERFACE)
-	goog_pm_wake_unlock_nosync(info->gti, GTI_PM_WAKELOCK_TYPE_IRQ);
-#endif
 	return IRQ_HANDLED;
 }
 
@@ -4521,12 +4507,6 @@ static int fts_interrupt_install(struct fts_ts_info *info)
 	install_handler(info, STATUS_UPDATE, status);
 	install_handler(info, USER_REPORT, user_report);
 
-	/* disable interrupts in any case */
-	error = fts_enableInterrupt(info, false);
-	if (error) {
-		return error;
-	}
-
 	error = goog_request_threaded_irq(info->gti, info->client->irq, fts_isr,
 			fts_interrupt_handler, IRQF_ONESHOT | IRQF_TRIGGER_LOW,
 			FTS_TS_DRV_NAME, info);
@@ -4535,8 +4515,13 @@ static int fts_interrupt_install(struct fts_ts_info *info)
 	if (error) {
 		dev_err(info->dev, "Request irq failed\n");
 		kfree(info->event_dispatch_table);
+		goto exit;
 	}
 
+	/* disable interrupts in any case */
+	error = fts_enableInterrupt(info, false);
+
+exit:
 	return error;
 }
 
